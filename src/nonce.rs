@@ -5,22 +5,36 @@
 //! every request that uses it (RFC 7616 section 3.3, `nc`). A response whose
 //! count does not climb is a replay. What is kept per nonce is when it was
 //! issued and the highest count spent on it; a nonce past its lifetime is
-//! forgotten the next time one is issued.
+//! forgotten the next time one is issued. A challenge is issued to whoever
+//! asks, so the book holds [`MOST_ISSUED`] nonces and lets the oldest go
+//! first: a client whose nonce went is challenged again.
 
 use authenticate::AuthenticateError;
 use codec::{hex, random};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 use xcore::lock::Locked;
 
 /// How long a nonce is good for unless configured otherwise, in seconds.
 pub const DEFAULT_LIFETIME: i64 = 300;
 
+/// The nonces kept at once: some ten megabytes.
+pub const MOST_ISSUED: usize = 65_536;
+
+/// What is kept of the nonces issued.
+#[derive(Debug, Default)]
+struct Book {
+    /// When each was issued, and the highest count spent on it.
+    counted: HashMap<String, (i64, u32)>,
+    /// They in the order issued, the oldest first.
+    order: VecDeque<(i64, String)>,
+}
+
 /// The nonces a node has issued and not yet forgotten.
 #[derive(Debug)]
 pub struct Nonces {
     lifetime: i64,
-    issued: Mutex<HashMap<String, (i64, u32)>>,
+    issued: Mutex<Book>,
 }
 
 impl Default for Nonces {
@@ -35,7 +49,7 @@ impl Nonces {
     pub fn lasting(lifetime: i64) -> Self {
         Self {
             lifetime,
-            issued: Mutex::new(HashMap::new()),
+            issued: Mutex::default(),
         }
     }
 
@@ -45,18 +59,26 @@ impl Nonces {
         self.lifetime
     }
 
-    fn book(&self) -> MutexGuard<'_, HashMap<String, (i64, u32)>> {
+    fn book(&self) -> MutexGuard<'_, Book> {
         self.issued.locked()
     }
 
     /// Issue a nonce at `now`, for the `WWW-Authenticate` challenge, and
-    /// forget the ones that have gone stale.
+    /// forget the ones that have gone stale, and the oldest where the book is
+    /// full.
     #[must_use]
     pub fn issue(&self, now: i64) -> String {
         let nonce = hex::encode(&random::array::<16>());
         let mut book = self.book();
-        book.retain(|_, (issued, _)| now.saturating_sub(*issued) < self.lifetime);
-        book.insert(nonce.clone(), (now, 0));
+        while let Some((issued, _)) = book.order.front()
+            && (now.saturating_sub(*issued) >= self.lifetime || book.order.len() >= MOST_ISSUED)
+            && let Some((_, oldest)) = book.order.pop_front()
+        {
+            book.counted.remove(&oldest);
+        }
+        book.order.push_back((now, nonce.clone()));
+        book.counted.insert(nonce.clone(), (now, 0));
+        drop(book);
         nonce
     }
 
@@ -68,7 +90,7 @@ impl Nonces {
     /// The nonce is unknown, stale, or the count has been used: a replay.
     pub fn spend(&self, nonce: &str, count: u32, now: i64) -> Result<(), AuthenticateError> {
         let mut book = self.book();
-        let Some((issued, spent)) = book.get_mut(nonce) else {
+        let Some((issued, spent)) = book.counted.get_mut(nonce) else {
             return Err(AuthenticateError::new(
                 "the nonce is not one this node issued, or it has been forgotten",
             ));
@@ -118,6 +140,22 @@ mod tests {
         nonces
             .spend(&nonce, 7, 1004)
             .expect("a gap should be taken as a lost request, not a replay");
+    }
+
+    #[test]
+    fn whoever_asks_for_challenges_without_end_fills_the_book_and_no_more() {
+        let nonces = Nonces::default();
+        let first = nonces.issue(1000);
+        let second = nonces.issue(1000);
+        for _ in 1..MOST_ISSUED {
+            assert_eq!(nonces.issue(1000).len(), 32);
+        }
+        assert_eq!(nonces.book().counted.len(), MOST_ISSUED);
+        assert_eq!(nonces.book().order.len(), MOST_ISSUED);
+        assert_matches!(nonces.spend(&first, 1, 1001), Err(_));
+        nonces
+            .spend(&second, 1, 1001)
+            .expect("only the oldest was let go");
     }
 
     #[test]
