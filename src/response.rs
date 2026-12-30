@@ -9,12 +9,12 @@
 //! `H(username:realm:password)` — or, for a `-sess` algorithm,
 //! `H(that:nonce:cnonce)`.
 
-use authenticate::AuthenticateError;
-use authenticate::store::{MD5, SHA_256};
-use authenticate::zeroed::{self, Zeroizing};
 use codec::digest::sha256;
 use codec::hex;
-use identify::authorization;
+use identity::authenticate::AuthenticateError;
+use identity::authenticate::store::{MD5, SHA_256};
+use identity::authenticate::zeroed::{self, Zeroizing};
+use identity::identify::authorization;
 use md5::{Digest, Md5};
 
 /// The hash a response was computed with.

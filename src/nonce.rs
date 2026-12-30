@@ -9,8 +9,8 @@
 //! asks, so the book holds [`MOST_ISSUED`] nonces and lets the oldest go
 //! first: a client whose nonce went is challenged again.
 
-use authenticate::AuthenticateError;
 use codec::{hex, random};
+use identity::authenticate::AuthenticateError;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 use xcore::lock::Locked;

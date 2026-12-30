@@ -36,14 +36,14 @@ pub mod response;
 pub use nonce::Nonces;
 pub use response::{Algorithm, Response};
 
-use authenticate::clock::Clock;
-use authenticate::store::CredentialStore;
-use authenticate::{AuthenticateError, Authenticator};
 use codec::constant_time;
 use context::Verified;
 use context::property::{HTTP_METHOD, HTTP_URI};
-use identify::Presented;
-use identify::evidence::DIGEST_RESPONSE;
+use identity::authenticate::clock::Clock;
+use identity::authenticate::store::CredentialStore;
+use identity::authenticate::{AuthenticateError, Authenticator};
+use identity::identify::Presented;
+use identity::identify::evidence::DIGEST_RESPONSE;
 use xcore::{Assurance, IdentityClass, Layer, Mechanism};
 
 /// The mechanism this module implements, declared here: a password both
@@ -141,7 +141,7 @@ impl Authenticator for DigestAuthenticator {
     }
 
     fn verify(&self, presented: &Presented) -> Result<Verified, AuthenticateError> {
-        authenticate::account::user_claim(presented, &self.mechanism())?;
+        identity::authenticate::account::user_claim(presented, &self.mechanism())?;
         let list = presented.proof(DIGEST_RESPONSE).ok_or_else(|| {
             AuthenticateError::new(format!(
                 "no '{DIGEST_RESPONSE}' proof was presented with the username '{}'",
@@ -195,8 +195,8 @@ impl Authenticator for DigestAuthenticator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use authenticate::mechanism;
-    use authenticate::store::SHA_256;
+    use identity::authenticate::mechanism;
+    use identity::authenticate::store::SHA_256;
     use std::assert_matches;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -209,7 +209,7 @@ mod tests {
         store.insert_ha1(
             "alice",
             REALM,
-            authenticate::store::MD5,
+            identity::authenticate::store::MD5,
             &Algorithm::Md5.ha1("alice", REALM, "pencil"),
         );
         DigestAuthenticator::new(store, REALM)
